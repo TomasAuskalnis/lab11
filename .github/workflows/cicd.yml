@@ -1,7 +1,11 @@
 name: CI/CD
 
 # Place this file at .github/workflows/cicd.yml in your repository.
-# Before first deploy: Repo Settings > Pages > Source = "GitHub Actions".
+# Settings > Pages > Source must be "GitHub Actions".
+#
+# Works for both:
+#   - Plain static sites (index.html in the repo root, no package.json)
+#   - Node-based sites (package-lock.json present: runs lint/test/build)
 
 on:
   push:
@@ -13,19 +17,16 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on the same branch/PR
 concurrency:
   group: cicd-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   NODE_VERSION: "20"
-  BUILD_DIR: dist   # Change to "build" or "." (plain static site) as needed
+  BUILD_DIR: dist   # Only used when a Node build produces output here
+  SITE_DIR: _site   # Final folder that gets validated and deployed
 
 jobs:
-  # ---------------------------------------------------------------
-  # CI: install, lint, test, build
-  # ---------------------------------------------------------------
   ci:
     name: Build & Test
     runs-on: ubuntu-latest
@@ -33,23 +34,49 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # ---- Node steps run only if the project has a lock file ----
       - name: Set up Node
+        if: hashFiles('package-lock.json') != ''
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - name: Install dependencies
+        if: hashFiles('package-lock.json') != ''
         run: npm ci
 
       - name: Lint
+        if: hashFiles('package-lock.json') != ''
         run: npm run lint --if-present
 
       - name: Test
+        if: hashFiles('package-lock.json') != ''
         run: npm test --if-present
 
       - name: Build
+        if: hashFiles('package-lock.json') != ''
         run: npm run build --if-present
+
+      # ---- Collect the files to publish into one folder ----
+      - name: Prepare site
+        run: |
+          mkdir -p "$SITE_DIR"
+          if [ -f package-lock.json ] && [ -d "$BUILD_DIR" ]; then
+            cp -R "$BUILD_DIR"/. "$SITE_DIR"/
+          else
+            rsync -a \
+              --exclude='.git' --exclude='.github' \
+              --exclude='node_modules' --exclude="$SITE_DIR" \
+              ./ "$SITE_DIR"/
+          fi
+
+      - name: Check index.html exists
+        run: |
+          if [ ! -f "$SITE_DIR/index.html" ]; then
+            echo "index.html not found in the site output."
+            exit 1
+          fi
 
       - name: Validate HTML
         run: |
@@ -57,28 +84,14 @@ jobs:
           if [ ! -f .htmlvalidate.json ]; then
             echo '{"extends": ["html-validate:recommended"]}' > .htmlvalidate.json
           fi
-          npx --yes html-validate "${{ env.BUILD_DIR }}/**/*.html"
-
-      - name: Check build output exists
-        run: |
-          if [ ! -d "${{ env.BUILD_DIR }}" ]; then
-            echo "Build directory '${{ env.BUILD_DIR }}' not found."
-            exit 1
-          fi
-          if [ ! -f "${{ env.BUILD_DIR }}/index.html" ]; then
-            echo "index.html missing from '${{ env.BUILD_DIR }}'."
-            exit 1
-          fi
+          npx --yes html-validate "$SITE_DIR/**/*.html"
 
       - name: Upload Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ${{ env.BUILD_DIR }}
+          path: ${{ env.SITE_DIR }}
 
-  # ---------------------------------------------------------------
-  # CD: deploy to GitHub Pages (only on pushes to main, after CI passes)
-  # ---------------------------------------------------------------
   deploy:
     name: Deploy to GitHub Pages
     needs: ci
