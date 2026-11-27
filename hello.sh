@@ -5,3 +5,4 @@ if [ "$#" -eq 1 ]; then
 else
     echo "need name as param"
 fi
+#Should work now!
