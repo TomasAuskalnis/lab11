@@ -51,6 +51,14 @@ jobs:
       - name: Build
         run: npm run build --if-present
 
+      - name: Validate HTML
+        run: |
+          # Uses your repo's .htmlvalidate.json if present, otherwise a default config
+          if [ ! -f .htmlvalidate.json ]; then
+            echo '{"extends": ["html-validate:recommended"]}' > .htmlvalidate.json
+          fi
+          npx --yes html-validate "${{ env.BUILD_DIR }}/**/*.html"
+
       - name: Check build output exists
         run: |
           if [ ! -d "${{ env.BUILD_DIR }}" ]; then
