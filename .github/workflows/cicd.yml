@@ -1,17 +1,19 @@
 name: CI/CD
 
-# Place this file at .github/workflows/cicd.yml in your repository.
+# Place this file at .github/workflows/cicd.yml
 # Settings > Pages > Source must be "GitHub Actions".
-#
-# Works for both:
-#   - Plain static sites (index.html in the repo root, no package.json)
-#   - Node-based sites (package-lock.json present: runs lint/test/build)
+# CI validates .html files; CD deploys to GitHub Pages.
+# Runs only when a .html file changes (or when started manually).
 
 on:
   push:
     branches: [main]
+    paths:
+      - '**.html'
   pull_request:
     branches: [main]
+    paths:
+      - '**.html'
   workflow_dispatch:
 
 permissions:
@@ -22,59 +24,28 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: "20"
-  BUILD_DIR: dist   # Only used when a Node build produces output here
-  SITE_DIR: _site   # Final folder that gets validated and deployed
+  SITE_DIR: _site
 
 jobs:
   ci:
-    name: Build & Test
+    name: Validate HTML
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # ---- Node steps run only if the project has a lock file ----
-      - name: Set up Node
-        if: hashFiles('package-lock.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - name: Install dependencies
-        if: hashFiles('package-lock.json') != ''
-        run: npm ci
-
-      - name: Lint
-        if: hashFiles('package-lock.json') != ''
-        run: npm run lint --if-present
-
-      - name: Test
-        if: hashFiles('package-lock.json') != ''
-        run: npm test --if-present
-
-      - name: Build
-        if: hashFiles('package-lock.json') != ''
-        run: npm run build --if-present
-
-      # ---- Collect the files to publish into one folder ----
       - name: Prepare site
         run: |
           mkdir -p "$SITE_DIR"
-          if [ -f package-lock.json ] && [ -d "$BUILD_DIR" ]; then
-            cp -R "$BUILD_DIR"/. "$SITE_DIR"/
-          else
-            rsync -a \
-              --exclude='.git' --exclude='.github' \
-              --exclude='node_modules' --exclude="$SITE_DIR" \
-              ./ "$SITE_DIR"/
-          fi
+          rsync -a \
+            --exclude='.git' --exclude='.github' \
+            --exclude='node_modules' --exclude="$SITE_DIR" \
+            ./ "$SITE_DIR"/
 
       - name: Check index.html exists
         run: |
           if [ ! -f "$SITE_DIR/index.html" ]; then
-            echo "index.html not found in the site output."
+            echo "index.html not found."
             exit 1
           fi
 
@@ -87,7 +58,7 @@ jobs:
           npx --yes html-validate "$SITE_DIR/**/*.html"
 
       - name: Upload Pages artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ env.SITE_DIR }}
@@ -95,7 +66,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write
